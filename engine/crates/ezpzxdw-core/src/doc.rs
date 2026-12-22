@@ -434,6 +434,17 @@ impl Document {
                     out.skipped.push(format!("{}: bitmap not readable", o.kind_name));
                 }
             }
+            8 => {
+                // a scanned page as DocuWorks stores it: T.4 1D runs
+                match crate::t4::decode(&c.data, c.pw, c.ph) {
+                    Ok(img) => {
+                        out.images.push(img);
+                        let image = (out.images.len() - 1) as u32;
+                        out.items.push(Item::Image { image, m: [bw as f32, 0.0, 0.0, bh as f32, 0.0, 0.0], clip: 0, alpha: 1.0, mul: false });
+                    }
+                    Err(e) => out.skipped.push(format!("{}: {e}", o.kind_name)),
+                }
+            }
             k => out.skipped.push(format!("{}: drawing kind {k}", o.kind_name)),
         }
         // place: rotate within the box, then move to the object's position
@@ -461,12 +472,15 @@ impl Document {
 pub struct Content {
     pub kind: i64,
     pub data: Vec<u8>,
+    /// picture pixel size (fields 0x87 x 0x88; kind 8 scans)
+    pub pw: u32,
+    pub ph: u32,
 }
 
 impl Content {
     pub fn of_entry(b: &[u8], e: &Entry) -> Option<Content> {
         match &e.body {
-            Body::Fields { kind, .. } => Some(Content { kind: kind.unwrap_or(0) as i64, data: e.expanded(b).ok()? }),
+            Body::Fields { kind, .. } => Some(Content { kind: kind.unwrap_or(0) as i64, data: e.expanded(b).ok()?, pw: 0, ph: 0 }),
             Body::Raw(..) => None,
         }
     }
@@ -479,7 +493,9 @@ impl Content {
             Some(n) => lzh::decompress(data, n).ok()?,
             None => data.to_vec(),
         };
-        Some(Content { kind, data })
+        let pw = tlv::find_uint(&items, v, 0x87).unwrap_or(0) as u32;
+        let ph = tlv::find_uint(&items, v, 0x88).unwrap_or(0) as u32;
+        Some(Content { kind, data, pw, ph })
     }
 }
 
