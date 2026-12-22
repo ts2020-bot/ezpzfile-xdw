@@ -217,19 +217,67 @@ pub fn info_len(d: &[u8]) -> Option<usize> {
 }
 
 /// A DIB as DocuWorks stores it in pictures and thumbnails (entry kind 7):
-/// BITMAPINFO, then either the bits, or a block `1, stored size, size,
-/// rows` (u32 each) followed by the bits compressed with LHA -lh5-.
+/// BITMAPINFO, then either the bits, or `n` blocks of `stored size, size,
+/// rows` (u32 each) each followed by the bits compressed with LHA -lh5-.
+/// A large picture is stored as several bands (n > 1); the bands join up to
+/// the picture's bits in storage order.
 pub fn decode_stored(d: &[u8]) -> Option<Image> {
     let at = info_len(d)?;
     let rest = d.get(at..)?;
-    if rest.len() >= 16 && u32le(rest, 0) == 1 {
-        let (stored, size) = (u32le(rest, 4) as usize, u32le(rest, 8) as usize);
-        if stored <= rest.len() - 16 && size > 0 {
-            let bits = crate::lzh::decompress(&rest[16..16 + stored], size).ok()?;
-            return decode(&d[..at], &bits);
+    if let Some(bits) = stored_blocks(rest, &d[..at]) {
+        // The block form keeps its rows top-down, but the header still has a
+        // positive height (which by the DIB rules means bottom-up).  Decode
+        // it as top-down or the picture comes out upside down.
+        let mut bmi = d[..at].to_vec();
+        if bmi.len() >= 40 {
+            let h = u32le(&bmi, 8) as i32;
+            if h > 0 {
+                bmi[8..12].copy_from_slice(&(-h).to_le_bytes());
+            }
         }
+        return decode(&bmi, &bits);
     }
     decode(&d[..at], rest)
+}
+
+/// The block form of a stored DIB: `n`, then `n` times `stored, size, rows`
+/// followed by `stored` bytes of LHA -lh5- data that expand to `size` bytes.
+fn stored_blocks(rest: &[u8], bmi: &[u8]) -> Option<Vec<u8>> {
+    if rest.len() < 16 {
+        return None;
+    }
+    let n = u32le(rest, 0) as usize;
+    if n == 0 || n > 4096 {
+        return None;
+    }
+    let mut i = 4;
+    let mut bits = Vec::new();
+    for _ in 0..n {
+        if i + 12 > rest.len() {
+            return None;
+        }
+        let stored = u32le(rest, i) as usize;
+        let size = u32le(rest, i + 4) as usize;
+        i += 12;
+        if stored == 0 || size == 0 || i + stored > rest.len() {
+            return None;
+        }
+        let b = crate::lzh::decompress(&rest[i..i + stored], size).ok()?;
+        if b.len() != size {
+            return None;
+        }
+        bits.extend_from_slice(&b);
+        i += stored;
+    }
+    // the blocks have to cover the picture the header describes
+    let inf = info(bmi)?;
+    if inf.compression == 0 {
+        let stride = ((inf.w as usize * inf.bpp as usize + 31) / 32) * 4;
+        if bits.len() < stride * inf.h as usize {
+            return None;
+        }
+    }
+    Some(bits)
 }
 
 /// The DocuWorks form of a DIB: `bmi` + compressed bits block.
