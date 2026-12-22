@@ -335,6 +335,20 @@ impl<'a> R<'a> {
     pub(crate) fn xf(&self) -> Xf {
         self.dev.after(&self.l2d().after(&self.dc.world))
     }
+    /// A window set inside a clip draws in that clip's box: fit it there.
+    pub(crate) fn fit_clip_window(&mut self) {
+        if !self.fitted || self.dc.wext.0 == 0.0 || self.dc.wext.1 == 0.0 {
+            return;
+        }
+        let Some(b) = self.dc.clip.last().and_then(|c| c.bounds()) else { return };
+        let (w, h) = ((b[2] - b[0]) as f64, (b[3] - b[1]) as f64);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.dc.vext = (w, h);
+        self.dc.vorg = (b[0] as f64, b[1] as f64);
+    }
+
     pub(crate) fn pt(&self, x: f64, y: f64) -> (f32, f32) {
         let (a, b) = self.xf().apply(x, y);
         (a as f32, b as f32)
@@ -989,7 +1003,10 @@ impl<'a> R<'a> {
                 }
                 self.shape(segs, polygon);
             }
-            9 => self.dc.wext = (p(0), p(1)),
+            9 => {
+                self.dc.wext = (p(0), p(1));
+                self.fit_clip_window();
+            }
             10 => self.dc.worg = (p(0), p(1)),
             11 | 12 | 17 if self.fitted => {}
             11 => self.dc.vext = (p(0), p(1)),
