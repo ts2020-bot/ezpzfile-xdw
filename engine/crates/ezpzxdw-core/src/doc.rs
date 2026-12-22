@@ -445,6 +445,17 @@ impl Document {
                     Err(e) => out.skipped.push(format!("{}: {e}", o.kind_name)),
                 }
             }
+            10 => {
+                // a scanned page as DocuWorks stores it: Adp runs and deltas
+                match crate::adp::decode(&c.data) {
+                    Ok(img) => {
+                        out.images.push(img);
+                        let image = (out.images.len() - 1) as u32;
+                        out.items.push(Item::Image { image, m: [bw as f32, 0.0, 0.0, bh as f32, 0.0, 0.0], clip: 0, alpha: 1.0, mul: false });
+                    }
+                    Err(e) => out.skipped.push(format!("{}: {e}", o.kind_name)),
+                }
+            }
             k => out.skipped.push(format!("{}: drawing kind {k}", o.kind_name)),
         }
         // place: rotate within the box, then move to the object's position

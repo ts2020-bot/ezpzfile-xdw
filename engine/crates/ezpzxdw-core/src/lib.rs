@@ -19,6 +19,7 @@ pub mod doc;
 pub mod emfw;
 pub mod edit;
 pub mod pdf;
+pub mod adp;
 pub mod pages;
 pub mod t4;
 pub mod cfb;
